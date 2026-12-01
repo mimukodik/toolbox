@@ -58,12 +58,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           printf '%s  %s\n' "$EFFECT_SHA256" "$EFFECT_ASSET" | sha256sum --check --strict
-          if gh release view "$EFFECT_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null; then
+          release=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq ".[] | select(.tag_name == \"$EFFECT_TAG\")")
+          if [[ -n "$release" ]]; then
+            jq -e '.draft == false' <<< "$release" >/dev/null || {
+              echo "::error::Release $EFFECT_TAG exists as a draft."
+              exit 1
+            }
             gh release download "$EFFECT_TAG" --repo "$GITHUB_REPOSITORY" \
               --pattern "$EFFECT_ASSET" --pattern "$EFFECT_ASSET.sha256" --dir published
             cmp "$EFFECT_ASSET.sha256" "published/$EFFECT_ASSET.sha256"
             (cd published && sha256sum --check --strict "$EFFECT_ASSET.sha256")
           else
+            tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$EFFECT_TAG" \
+              --jq ".[] | select(.ref == \"refs/tags/$EFFECT_TAG\") | .ref")
+            if [[ -n "$tags" ]]; then
+              echo "::error::Tag $EFFECT_TAG already exists without a release."
+              exit 1
+            fi
             gh release create "$EFFECT_TAG" --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "Effect UI snapshot $EFFECT_TAG" \
