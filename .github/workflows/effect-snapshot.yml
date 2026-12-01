@@ -1,0 +1,72 @@
+name: Effect snapshot
+
+on:
+  pull_request:
+    paths: ['.github/workflows/effect-snapshot.yml']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/effect-snapshot.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  EFFECT_REVISION: f37c7127dd544086c7ccdca1055c3794d2f27998
+  EFFECT_SHA256: 997b56184f67091274be0cb80abb232b2c2ea1446b6f5d8cdb229d19e3337c42
+  EFFECT_TAG: effect-ui-f37c712
+  EFFECT_ASSET: effect-f37c712.tgz
+
+jobs:
+  verify:
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 5
+    steps:
+      - name: Fetch and verify the upstream package
+        shell: bash
+        run: |
+          mkdir snapshot
+          cd snapshot || exit
+          curl --fail --show-error --silent --location --max-time 120 \
+            "https://pkg.pr.new/Effect-TS/effect/effect@$EFFECT_REVISION" \
+            --output "$EFFECT_ASSET"
+          printf '%s  %s\n' "$EFFECT_SHA256" "$EFFECT_ASSET" > "$EFFECT_ASSET.sha256"
+          sha256sum --check --strict "$EFFECT_ASSET.sha256"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: effect-snapshot
+          path: snapshot/
+          if-no-files-found: error
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency: effect-snapshot-release
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bc45b974a628896c90dbdf5c8093
+        with:
+          name: effect-snapshot
+      - name: Publish the pinned package once
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s  %s\n' "$EFFECT_SHA256" "$EFFECT_ASSET" | sha256sum --check --strict
+          if gh release view "$EFFECT_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null; then
+            gh release download "$EFFECT_TAG" --repo "$GITHUB_REPOSITORY" \
+              --pattern "$EFFECT_ASSET" --pattern "$EFFECT_ASSET.sha256" --dir published
+            cmp "$EFFECT_ASSET.sha256" "published/$EFFECT_ASSET.sha256"
+            (cd published && sha256sum --check --strict "$EFFECT_ASSET.sha256")
+          else
+            gh release create "$EFFECT_TAG" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Effect UI snapshot $EFFECT_TAG" \
+              --notes "Effect snapshot from https://github.com/Effect-TS/effect/commit/$EFFECT_REVISION." \
+              "$EFFECT_ASSET" "$EFFECT_ASSET.sha256"
+          fi
