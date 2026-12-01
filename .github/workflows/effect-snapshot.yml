@@ -49,7 +49,7 @@ jobs:
       contents: write
     concurrency: effect-snapshot-release
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bc45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: effect-snapshot
       - name: Publish the pinned package once
